@@ -332,6 +332,7 @@ const SET_OPTS = {
   timeItemSec: [[30, '+30秒'], [60, '+60秒'], [120, '+120秒'], [180, '+180秒']],
   winsNeeded: [[1, '1本勝負'], [2, '2本先取'], [3, '3本先取']],
   useMax: [[-1, '持込数と同じ'], [0, '0個'], [1, '1個'], [2, '2個'], [3, '3個'], [4, '4個'], [5, '5個'], [6, '6個'], [7, '7個']],
+  firstMode: [['random', 'ランダム（カードで決める）'], ['p1', 'P1が先攻'], ['p2', 'P2が先攻']],
   hlVer: [['v4', '全桁（ver4〜）'], ['v3', 'HIGH/LOWの個数（ver3）'], ['v12', '1桁を指定（ver1-2）']],
 };
 
@@ -396,6 +397,7 @@ function renderLobbyInner() {
         <label>最大アイテム持込数 ${sel('equip')}</label>
         <label>最大アイテム使用数 ${sel('useMax')}</label>
         <label>HIGH&amp;LOWの仕様 ${sel('hlVer')}</label>
+        <label>先攻・後攻 ${sel('firstMode')}</label>
         <label>TIME延長 ${sel('timeItemSec')}</label>
       </div>
       <div class="set-sub">使用できるアイテム</div>
@@ -409,7 +411,7 @@ function renderLobbyInner() {
       <div class="detail-row"><button class="btn small ghost" id="btn-detail" ${players.length ? '' : 'disabled'}>詳細設定（プレイヤーごと）</button><span class="detail-sum">${detailSummary(players)}</span></div>
     </div>`;
   bindSfx($('#lobby'));
-  $$('#lobby select[data-set]').forEach((e) => e.onchange = () => { app.settings[e.dataset.set] = e.dataset.set === 'hlVer' ? e.value : +e.value; commitSettings(); });
+  $$('#lobby select[data-set]').forEach((e) => e.onchange = () => { app.settings[e.dataset.set] = ['hlVer', 'firstMode'].includes(e.dataset.set) ? e.value : +e.value; commitSettings(); });
   $$('#lobby input[data-pool]').forEach((e) => e.onchange = () => { app.settings.pool[e.dataset.pool] = e.checked; commitSettings(); });
   $$('#lobby input[data-flag]').forEach((e) => e.onchange = () => { app.settings[e.dataset.flag] = e.checked; commitSettings(); });
   $$('#lobby [data-role]').forEach((b) => b.onclick = () => app.net.setRole(b.dataset.role, b.dataset.to));
@@ -510,7 +512,8 @@ async function startMatch() {
     if (players.length !== 2) return;
     if (!checkNums(st, players.map((p) => p.u))) return;
     const manualReveal = st.revealButton && !players.some((p) => p.cpu);
-    await app.store.reset(R.newMatch(players.map((p) => p.u), st, app.net.now(), { manualReveal }));
+    const spectators = lobbyMembers().filter((m) => m.role !== 'player' && !m.cpu && m.online).map((m) => m.u);
+    await app.store.reset(R.newMatch(players.map((p) => p.u), st, app.net.now(), { manualReveal, spectators, host: app.meta.host }));
     await app.net.updateMeta((m) => { m.status = 'playing'; return m; });
   }
 }
@@ -523,7 +526,7 @@ async function spectateDemo() {
   app.store = new LocalStore();
   app.store.subscribe((s) => onStoreState(s));
   app.cpuAgents = [new CpuAgent(app.store, 'cpuA', 'hard'), new CpuAgent(app.store, 'cpuB', 'normal')];
-  await app.store.update(() => R.newMatch(['cpuA', 'cpuB'], matchSettings(), Date.now()));
+  await app.store.update(() => R.newMatch(['cpuA', 'cpuB'], matchSettings(), Date.now(), { spectators: ['viewer'] }));
 }
 
 // -------------------------------------------------------------
@@ -627,15 +630,22 @@ function renderSetupInner(force) {
     </div>`;
 
   if (isSpec()) {
-    const sig = JSON.stringify(['spec', s.setup, s.game, app.view]);
+    const sig = JSON.stringify(['spec', s.setup, s.game, s.specRep, s.specView]);
     if (!force && root._sig === sig) return;
     root._sig = sig;
+    const isRep = s.specRep === app.me;
+    const repName = s.specRep ? esc(app.names[s.specRep] || '観戦者') : '';
+    const viewName = s.specView ? esc(app.names[s.specView] || '') : '';
     root.innerHTML = headHTML + `<div class="panel spec-setup">
       <div class="panel-head">SPECTATING</div>
       <p>両プレイヤーがアイテムと番号を設定しています…</p>
       <div class="spec-ready">${s.seats.map((u) => `<div class="${s.setup[u] && s.setup[u].ready ? 'ok' : ''}"><b>${esc(app.names[u])}</b><span>${s.setup[u] && s.setup[u].ready ? 'READY' : '準備中…'}</span></div>`).join('')}</div>
-      <div class="view-pick">視点：${specViewButtons(s)}</div></div>`;
-    bindViewPick(root);
+      ${isRep
+        ? `<div class="rep-box me"><b>あなたが観戦者の代表です</b><p>観戦者全員が見る視点を選んでください（ゲーム開始後は変更できません）</p><div class="view-pick">${specViewButtons(s)}</div></div>`
+        : `<div class="rep-box"><p>${repName ? `観戦者の代表 <b>${repName}</b> が視点を選んでいます` : '視点はゲーム開始時にランダムで決まります'}</p>
+           <p class="cur-view">視点：<b>${viewName || (repName ? '未選択（選ばなければランダム）' : 'ランダム')}</b></p></div>`}
+    </div>`;
+    if (isRep) bindViewPick(root);
     return;
   }
 
@@ -900,7 +910,7 @@ function renderGame() {
   $('.log-opp .panel-head').textContent = spec ? `${app.names[opp] || ''} の CALL` : 'OPPONENT CALL';
   $('.my-label').textContent = spec ? `${app.names[me] || ''} の番号` : 'YOUR NUMBER';
   $('.spec-bar small').textContent = `${app.names[me] || ''} の視点`;
-  if (spec && setHTML($('.spec-bar .view-pick'), specViewButtons(s))) bindViewPick($('.spec-bar'));
+  if (spec) setHTML($('.spec-bar .view-pick'), '');
   if (spec && !(app.player && app.player.secret)) $('.my-label').textContent = app.player && app.player.secretError ? '番号を読めません（Firebaseのルールを更新してください）' : `${app.names[me] || ''} の番号（読み込み中）`;
 
   const k = knownAboutOpp(s, shown);
@@ -936,15 +946,14 @@ function renderGame() {
 }
 
 function specViewButtons(s) {
-  return s.seats.map((u) => `<button class="btn tiny ${app.view === u ? 'primary' : 'ghost'}" data-view="${u}">${esc(app.names[u] || '')}</button>`).join('')
-    + `<button class="btn tiny ghost" data-view="random">ランダム</button>`;
+  return s.seats.map((u) => `<button class="btn ${s.specView === u ? 'primary' : 'ghost'}" data-view="${u}">${esc(app.names[u] || '')} の視点</button>`).join('')
+    + `<button class="btn ghost" data-view="random">ランダム</button>`;
 }
 function bindViewPick(root) {
   $$('[data-view]', root).forEach((b) => b.onclick = () => {
-    const s = app.state; if (!s || !isSpec()) return;
+    const s = app.state; if (!s || !isSpec() || s.phase !== 'setup' || s.specRep !== app.me) return;
     const u = b.dataset.view === 'random' ? s.seats[Math.floor(Math.random() * 2)] : b.dataset.view;
-    app.player.setView(u);
-    if (s.phase === 'setup') renderSetup(true);
+    app.player.chooseView(u);
   });
 }
 
@@ -1422,6 +1431,14 @@ async function animStart(e) {
   sound.bgm(null);
   const el = cutLayer('order');
   const a = app.view, b = app.opp;
+  if (!e.draws) {
+    // 設定で先攻が決まっている場合はカードを引かずに発表
+    const fi = e.first === a ? 0 : 1;
+    el.innerHTML = `<div class="order-box"><div class="order-title">先攻・後攻</div>
+      <div class="order-cards">${[a, b].map((u, i) => `<div class="oc ${i === fi ? 'win' : ''}"><div class="oc-name">${esc(app.names[u])}</div><div class="oc-tag ${i === fi ? 'first' : 'second'}">${i === fi ? '先攻' : '後攻'}</div></div>`).join('')}</div>
+      <div class="order-note">ルール設定により決定</div></div>`;
+    await sleep(2600);
+  } else {
   el.innerHTML = `<div class="order-box">
     <div class="order-title">先攻・後攻 決定</div>
     <div class="order-cards">
@@ -1439,6 +1456,7 @@ async function animStart(e) {
   $$('.oc', el)[firstIdx].classList.add('win');
   sound.play('ready');
   await sleep(1500);
+  }
   el.classList.add('out'); await sleep(300); el.remove();
   if (studio) { studio.setShot('seat', 1.6); studio.flash('#ffffff', 1.2); studio.pulse('#ffffff', 60); }
   // ゲームスタート表示と同時にゲームスタートBGM。流れ終わったらゲーム開始
@@ -1481,7 +1499,8 @@ async function animCall(e) {
   const waiting = $$('#cutin .callcut.waiting').find((x) => x.dataset.num === e.num && x.dataset.by === e.by);
   $$('#cutin .callcut.waiting').forEach((x) => { if (x !== waiting) x.remove(); });
   let el;
-  if (waiting) { el = waiting; el.classList.remove('waiting'); await sleep(Math.max(0, 1300 - (now() - e.t))); }
+  // 公開ボタン方式ではボタンが押された瞬間に結果を出す（自動判定のときだけ少し間を置く）
+  if (waiting) { el = waiting; el.classList.remove('waiting'); if (!s.manualReveal) await sleep(Math.max(0, 1300 - (now() - e.t))); }
   else { el = buildCallCut(e.by, e.num); await sleep(300 + D * 120 + 900); }
   // EAT・BITE を同時に表示して判定音
   $('.eat b', el).textContent = e.eat; $('.eat', el).classList.add('show');

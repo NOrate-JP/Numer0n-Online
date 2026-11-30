@@ -148,14 +148,22 @@ export class CpuAgent {
     await sleep(1200 + Math.random() * 1500);
     const st = s.settings;
     const pool = R.allowedItems(st, this.uid);
-    let pref = ['highlow', 'change', 'slash', 'shuffle', 'target', 'double', 'time'];
-    if (this.level !== 'hard') pref = pref.slice(0, 6).sort(() => Math.random() - 0.5).concat(['time']);
-    let items = [];
-    for (const k of pref) {
-      if (items.length >= st.equip) break;
-      if (!pool.includes(k)) continue;
-      if (st.noHLSlash && ((k === 'slash' && items.includes('highlow')) || (k === 'highlow' && items.includes('slash')))) continue;
-      items.push(k);
+    // 毎ゲーム、重み付きでランダムに選ぶ（攻撃と防御が偏りすぎないように）
+    const W = { highlow: 1, slash: 1, target: 1.2, double: 1, time: this.level === 'hard' ? 0.25 : 0.6, shuffle: 0.9, change: 0.9 };
+    const items = [];
+    const left = pool.slice();
+    while (items.length < st.equip && left.length) {
+      const ok = left.filter((k) => !(st.noHLSlash && ((k === 'slash' && items.includes('highlow')) || (k === 'highlow' && items.includes('slash')))));
+      if (!ok.length) break;
+      // 防御ばかり／攻撃ばかりにならないよう、片方が無ければもう片方を優先
+      const hasAtk = items.some((k) => R.ITEM_DEFS[k].kind === 'attack'), hasDef = items.some((k) => R.ITEM_DEFS[k].kind === 'defense');
+      let cand = ok;
+      if (items.length >= 1 && !hasAtk && ok.some((k) => R.ITEM_DEFS[k].kind === 'attack')) cand = ok.filter((k) => R.ITEM_DEFS[k].kind === 'attack');
+      else if (items.length >= 1 && !hasDef && Math.random() < 0.6 && ok.some((k) => R.ITEM_DEFS[k].kind === 'defense')) cand = ok.filter((k) => R.ITEM_DEFS[k].kind === 'defense');
+      const total = cand.reduce((a, k) => a + (W[k] || 1), 0);
+      let r = Math.random() * total, pick = cand[0];
+      for (const k of cand) { r -= W[k] || 1; if (r <= 0) { pick = k; break; } }
+      items.push(pick); left.splice(left.indexOf(pick), 1);
     }
     const num = rnd(R.allNumbers(st.digits, R.allowedNums(st, this.uid)));
     await this.player.setup(num, items.slice(0, st.equip));
@@ -207,7 +215,8 @@ export class CpuAgent {
     if (!cur.attackUsed && !cur.itemsLocked) {
       let use = null, args = null;
       const useRate = this.level === 'easy' ? 0.15 : this.level === 'normal' ? 0.55 : 1;
-      if (has('double') && n >= 2 && n <= (this.level === 'hard' ? 4 : 3)) use = 'double';
+      if (has('double') && n >= 2 && n <= (this.level === 'hard' ? 6 : 8)) use = 'double';
+      else if (has('time') && this.level !== 'hard' && n > 4 && Math.random() < 0.25) use = 'time';
       else if (n > 6 && Math.random() < useRate) {
         let best = null, bestScore = n * (this.level === 'hard' ? 0.45 : 0.6);
         const c = this.kn.cands;

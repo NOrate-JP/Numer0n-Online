@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS = {
   timeItemSec: 60,      // TIMEの延長秒数
   winsNeeded: 1,        // 何ゲーム先取
   finalChance: false,   // 先攻が当てたら後攻に最後の1ターン（同時なら引き分け）
+  firstMode: 'random',  // 先攻後攻：random=カードを引いて決める / p1=P1が先攻 / p2=P2が先攻
   itemMovie: true,      // アイテム使用時にモニターで映像を流す
   revealButton: true,   // 判定・アイテム結果を「公開ボタン」で公開（人間同士のオンライン対戦）
   startMs: 2200,        // ゲームスタートBGMの長さ(ms)。ホストが開始時に書き込む
@@ -144,6 +145,7 @@ export function sanitizeSettings(raw) {
   s.hlVer = ['v12', 'v3', 'v4'].includes(s.hlVer) ? s.hlVer : 'v4';
   s.itemMovie = s.itemMovie !== false;
   s.revealButton = s.revealButton !== false;
+  s.firstMode = ['random', 'p1', 'p2'].includes(s.firstMode) ? s.firstMode : 'random';
   const vm = {};
   for (const k of ITEM_ORDER) { const v = Number(s.videoMs && s.videoMs[k]); if (v > 0) vm[k] = Math.min(v, 15000); }
   s.videoMs = vm;
@@ -264,9 +266,12 @@ export function newMatch(seats, settings, now, opts = {}) {
   const s = {
     v: 1, seats: seats.slice(0, 2), settings: sanitizeSettings(settings),
     phase: 'setup', game: 1, seq: 0, wins: {}, setup: {}, log: [], createdAt: now,
-    specView: seats[Math.floor(Math.random() * 2)],   // 観戦者が見る視点（マッチ中固定）
+    spectators: (opts.spectators || []).slice(0, MAX_MEMBERS),
+    host: opts.host || null,
+    specRep: null, specView: null,                     // 観戦者の代表と、代表が選んだ視点（ゲーム中は固定）
     manualReveal: !!opts.manualReveal,                 // 情報公開をボタンで行う（人間同士のオンライン対戦）
   };
+  pickSpecRep(s);
   return norm(s);
 }
 
@@ -287,12 +292,20 @@ export function cancelSetup(s, uid) {
 }
 
 function startGame(s, now) {
-  const a = Math.floor(Math.random() * 10);
-  let b = Math.floor(Math.random() * 9);
-  if (b >= a) b++;
   const [u0, u1] = s.seats;
-  const first = a < b ? u0 : u1;
-  s.order = { draws: { [u0]: a, [u1]: b }, first };
+  const mode = s.settings.firstMode;
+  if (mode === 'p1' || mode === 'p2') {
+    // 設定で先攻を固定（カードは引かない）
+    s.order = { draws: null, first: mode === 'p1' ? u0 : u1, fixed: true };
+  } else {
+    const a = Math.floor(Math.random() * 10);
+    let b = Math.floor(Math.random() * 9);
+    if (b >= a) b++;
+    s.order = { draws: { [u0]: a, [u1]: b }, first: a < b ? u0 : u1 };
+  }
+  const first = s.order.first;
+  // 観戦の視点：代表者が選んでいなければランダム。ゲーム中は固定
+  if (!s.specView || !s.seats.includes(s.specView)) s.specView = s.seats[Math.floor(Math.random() * 2)];
   s.items = {};
   for (const u of s.seats) {
     s.items[u] = {};
@@ -304,7 +317,7 @@ function startGame(s, now) {
   s.turnNo = 0;
   s.log = [];
   s.startAt = now + ORDER_MS + s.settings.startMs + 300;
-  pushLog(s, { type: 'start', first, draws: s.order.draws }, now);
+  pushLog(s, { type: 'start', first, draws: s.order.draws || null, fixed: !!s.order.fixed }, now);
   beginTurn(s, first, s.startAt, true);
   norm(s);
 }
@@ -566,8 +579,26 @@ export function actNext(s, uid, now) {
     s.setup = {}; s.log = []; s.nextReady = {}; s.pending = null;
     s.result = null; s.order = null; s.finalChance = null; s.matchOver = false;
     s.items = {}; s.reveals = {}; s.final = {}; s.secretVer = {}; s.finalHist = null;
+    pickSpecRep(s);
   }
   return norm(s);
+}
+
+/** 観戦者の中からランダムに代表者を決める（ゲームごと） */
+function pickSpecRep(s) {
+  const sp = (s.spectators || []).filter((u) => !s.seats.includes(u));
+  // ルームマスターが観戦者にいれば優先して代表者にする
+  if (s.host && sp.includes(s.host)) s.specRep = s.host;
+  else s.specRep = sp.length ? sp[Math.floor(Math.random() * sp.length)] : null;
+  s.specView = null;
+}
+
+/** 観戦者の代表が視点を選ぶ（準備中のみ） */
+export function actSpecView(s, uid, view, now) {
+  s = norm(s);
+  if (!s || s.phase !== 'setup' || s.specRep !== uid || !s.seats.includes(view)) return undefined;
+  s.specView = view;
+  return s;
 }
 
 /** ログ1件分の情報が、ある番号候補と矛盾しないか（CPU・候補計算用） */

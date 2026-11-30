@@ -147,7 +147,8 @@ export class Studio {
     // 大型モニター（奥の壁中央・手前の壁にも同じもの）
     this.monCanvas = document.createElement('canvas'); this.monCanvas.width = 1024; this.monCanvas.height = 576;
     this.monTex = new THREE.CanvasTexture(this.monCanvas); this.monTex.colorSpace = THREE.SRGBColorSpace;
-    this.monMat = new THREE.MeshBasicMaterial({ map: this.monTex, toneMapped: false });
+    // モニターは光らせない（明るい部分がブルームで輝かないよう、明るさの上限をブルームの閾値より下に抑える）
+    this.monMat = new THREE.MeshBasicMaterial({ map: this.monTex, toneMapped: false, color: new THREE.Color(0.78, 0.78, 0.78) });
     this._raysCanvas = this._makeRays();
     const frameMat = new THREE.MeshStandardMaterial({ color: '#111320', metalness: 0.8, roughness: 0.35 });
     for (const [z, ry] of [[-HALF, 0], [HALF, Math.PI]]) {

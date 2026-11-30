@@ -269,7 +269,9 @@ export class Sound {
     if (!this.ctx) return new Promise((r) => setTimeout(r, fallbackMs));
     if (this.buffers[name]) {
       const src = this.ctx.createBufferSource(); src.buffer = this.buffers[name];
-      src.connect(this.bgmBus); src.start();
+      // ゲームスタートBGMはSE扱いで大きめに鳴らす
+      const g = this.ctx.createGain(); g.gain.value = 1.4;
+      src.connect(g); g.connect(this.seBus); src.start();
       this._jingle = src;
       return new Promise((r) => { src.onended = r; setTimeout(r, this.buffers[name].duration * 1000 + 300); });
     }

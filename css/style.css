@@ -363,11 +363,11 @@ body.opp-offline .plate.opp::after { content: 'OFFLINE'; font-family: var(--en);
 @keyframes pop { from { transform: scale(0.4); opacity: 0; } }
 .if-head { display: flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--en); font-size: 14px; color: var(--ic); filter: brightness(1.4); }
 .if-title { font-size: 18px; margin: 10px 0 14px; }
-.bignum { font-family: var(--en); font-weight: 900; font-size: 64px; text-shadow: 0 0 20px var(--ic); animation: slam 0.5s 0.3s both; }
+.bignum { font-family: var(--en); font-weight: 900; font-size: 64px; text-shadow: 0 0 20px var(--ic); animation: slam 0.45s 0.1s both; }
 .bignum.none { font-family: var(--jp); font-size: 44px; color: #aab; }
-.hl.big { gap: 10px; animation: slam 0.5s 0.3s both; }
+.hl.big { gap: 10px; animation: slam 0.45s 0.1s both; }
 .hl.big i { font-size: 26px; padding: 8px 14px; }
-.reveal-card { display: flex; justify-content: center; margin-bottom: 10px; animation: slam 0.5s 0.3s both; }
+.reveal-card { display: flex; justify-content: center; margin-bottom: 10px; animation: slam 0.45s 0.1s both; }
 .reveal-card .card { --cw: 96px; }
 
 .order .order-box { text-align: center; padding: 24px 50px 30px; background: rgba(5, 8, 30, 0.92); border: 2px solid var(--neon); box-shadow: 0 0 40px var(--neon); animation: pop 0.4s ease; }
@@ -927,3 +927,11 @@ html, body { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 /* タイトルロゴ：小文字のあるフォントで「Numer0n」 */
 .logo-text, .menu-logo { font-family: 'Playfair Display', 'Times New Roman', serif; font-weight: 900; letter-spacing: 0.01em; font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; }
 .logo-zero { font-family: 'Cinzel', 'Times New Roman', serif; font-weight: 900; }
+
+/* v12：観戦者の代表 */
+.rep-box { margin-top: 14px; padding: 12px; background: rgba(20, 28, 70, 0.55); }
+.rep-box.me { box-shadow: inset 0 0 0 2px #ffd04a; }
+.rep-box.me b { color: #ffd04a; font-size: 16px; }
+.rep-box p { margin: 6px 0; font-size: 13px; }
+.rep-box .view-pick { margin-top: 10px; }
+.cur-view b { color: #fff; }
