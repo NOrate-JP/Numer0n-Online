@@ -12,25 +12,22 @@ export const ITEM_DEFS = {
     desc: '0〜9から数字を1つ指定。相手の番号に含まれていればその位置が、含まれていなければ「無い」ことがわかる。' },
   slash:   { key: 'slash',   name: 'SLASH',    jp: 'スラッシュ', kind: 'attack',  color: '#1f9a72',
     desc: '相手の番号の「最大の数字 − 最小の数字」（スラッシュナンバー）を知ることができる。' },
-  time:    { key: 'time',    name: 'TIME',     jp: 'タイム',     kind: 'attack',  color: '#2c8fd6',
-    desc: 'このターンの考慮時間を延長する。' },
   shuffle: { key: 'shuffle', name: 'SHUFFLE',  jp: 'シャッフル', kind: 'defense', color: '#36a24a',
     desc: '自分の番号のカードを並べ替える。並べ替えたと見せかけてそのままにするフェイントも可能。' },
   change:  { key: 'change',  name: 'CHANGE',   jp: 'チェンジ',   kind: 'defense', color: '#d8407e',
     desc: '自分の番号の1桁を、手持ちの同じ分類（HIGH同士・LOW同士）の数字と交換する。交換した桁とHIGH/LOWは相手に伝わる。' },
 };
-export const ITEM_ORDER = ['double', 'highlow', 'target', 'slash', 'time', 'shuffle', 'change'];
+export const ITEM_ORDER = ['double', 'highlow', 'target', 'slash', 'shuffle', 'change'];
 
 export const DEFAULT_SETTINGS = {
   digits: 3,            // 桁数 3/4/5
   equip: 3,             // 最大アイテム持込数
   useMax: -1,           // 最大アイテム使用数（-1 = 持込数と同じ）
   hlVer: 'v4',          // HIGH&LOWの仕様：v12=1桁指定 / v3=HIGH・LOWの個数 / v4=全桁（現行）
-  pool: { double: true, highlow: true, target: true, slash: true, time: true, shuffle: true, change: true },
+  pool: { double: true, highlow: true, target: true, slash: true, shuffle: true, change: true },
   noHLSlash: false,     // HIGH&LOW と SLASH の同時装備禁止（第11回ルール）
   turnSec: 90,          // 考慮時間（0 = 無制限）
   cooldownSec: 10,      // 相手のジャッジ後、攻撃側が行動できない時間（防御タイム）
-  timeItemSec: 60,      // TIMEの延長秒数
   winsNeeded: 1,        // 何ゲーム先取
   finalChance: false,   // 先攻が当てたら後攻に最後の1ターン（同時なら引き分け）
   firstMode: 'random',  // 先攻後攻：random=カードを引いて決める / p1=P1が先攻 / p2=P2が先攻
@@ -137,7 +134,8 @@ export function sanitizeSettings(raw) {
   s.equip = Math.max(0, Math.min(+s.equip || 0, poolCount));
   s.turnSec = Math.max(0, +s.turnSec || 0);
   s.cooldownSec = Math.max(0, +s.cooldownSec || 0);
-  s.timeItemSec = Math.max(10, +s.timeItemSec || 60);
+  delete s.timeItemSec;
+  if (s.pool) delete s.pool.time;
   s.winsNeeded = Math.max(1, Math.min(5, +s.winsNeeded || 1));
   s.finalChance = !!s.finalChance;
   s.noHLSlash = !!s.noHLSlash;
@@ -395,16 +393,12 @@ export function actAttack(s, uid, key, args, now) {
   s.defenseLocked = true;
   const opp = other(s, uid);
   const e = { type: 'item', by: uid, item: key };
-  if (key === 'time') e.sec = s.settings.timeItemSec;
   pushLog(s, e, now);
   const fx = fxMs(s, key);
   const extra = fx + INFO_MS;
   s.cooldownUntil = Math.max(s.cooldownUntil, now + extra);
   if (s.turnDeadline) s.turnDeadline += extra;
   switch (key) {
-    case 'time':
-      if (s.turnDeadline) s.turnDeadline += s.settings.timeItemSec * 1000;
-      break;
     case 'double':
       s.pending = { id: nextId(s), type: 'double_choose', by: uid, responder: opp, at: now };
       break;

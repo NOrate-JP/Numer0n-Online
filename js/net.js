@@ -166,6 +166,15 @@ export class FirebaseNet {
       return m;
     });
   }
+  /** 自分の名前を変更（ロビー中のみ） */
+  async setName(name) {
+    return this.updateMeta((m) => {
+      const p = m.players && m.players[this.uid];
+      if (!p) return m;
+      p.name = String(name).slice(0, 12);
+      return m;
+    });
+  }
   async removeMember(uid) {
     return this.updateMeta((m) => { if (m.players && m.players[uid] && m.players[uid].cpu) delete m.players[uid]; return m; });
   }

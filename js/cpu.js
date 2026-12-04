@@ -149,7 +149,7 @@ export class CpuAgent {
     const st = s.settings;
     const pool = R.allowedItems(st, this.uid);
     // 毎ゲーム、重み付きでランダムに選ぶ（攻撃と防御が偏りすぎないように）
-    const W = { highlow: 1, slash: 1, target: 1.2, double: 1, time: this.level === 'hard' ? 0.25 : 0.6, shuffle: 0.9, change: 0.9 };
+    const W = { highlow: 1, slash: 1, target: 1.2, double: 1, shuffle: 0.9, change: 0.9 };
     const items = [];
     const left = pool.slice();
     while (items.length < st.equip && left.length) {
@@ -216,7 +216,6 @@ export class CpuAgent {
       let use = null, args = null;
       const useRate = this.level === 'easy' ? 0.15 : this.level === 'normal' ? 0.55 : 1;
       if (has('double') && n >= 2 && n <= (this.level === 'hard' ? 6 : 8)) use = 'double';
-      else if (has('time') && this.level !== 'hard' && n > 4 && Math.random() < 0.25) use = 'time';
       else if (n > 6 && Math.random() < useRate) {
         let best = null, bestScore = n * (this.level === 'hard' ? 0.45 : 0.6);
         const c = this.kn.cands;

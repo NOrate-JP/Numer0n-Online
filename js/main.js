@@ -73,7 +73,7 @@ async function preloadAssets() {
 }
 
 let monitorImg = null;
-const ITEM_GLYPH = { double: '×2', highlow: 'H/L', target: '◎', slash: '⟋', time: '⏱', shuffle: 'S', change: '⇄' };
+const ITEM_GLYPH = { double: '×2', highlow: 'H/L', target: '◎', slash: '⟋', shuffle: 'S', change: '⇄' };
 
 function cardHTML(d, cls = '') {
   if (d == null || d === '?') {
@@ -130,7 +130,7 @@ function show(id) {
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
   document.body.dataset.screen = id;
   if (id !== 'scr-game' && id !== 'scr-setup' && id !== 'scr-puzzle' && memo && memo.open) memo.toggle(false);
-  if (id !== 'scr-puzzle') stopPuzzleTimer();
+  if (id !== 'scr-puzzle') { stopPuzzleTimer(); pz.token = (pz.token || 0) + 1; pz.phase = null; }
 }
 
 function toast(msg, ms = 2200) {
@@ -326,12 +326,11 @@ function isHost() { return app.mode === 'local' || (app.meta && app.meta.host ==
 
 const SET_OPTS = {
   digits: [[3, '3桁'], [4, '4桁'], [5, '5桁']],
-  equip: [[0, 'なし'], [1, '1個'], [2, '2個'], [3, '3個'], [4, '4個'], [5, '5個'], [6, '6個'], [7, '7個']],
+  equip: [[0, 'なし'], [1, '1個'], [2, '2個'], [3, '3個'], [4, '4個'], [5, '5個'], [6, '6個']],
   turnSec: [[0, '無制限'], [60, '60秒'], [90, '90秒'], [120, '120秒'], [180, '180秒']],
   cooldownSec: [[0, 'なし'], [3, '3秒'], [5, '5秒'], [10, '10秒']],
-  timeItemSec: [[30, '+30秒'], [60, '+60秒'], [120, '+120秒'], [180, '+180秒']],
   winsNeeded: [[1, '1本勝負'], [2, '2本先取'], [3, '3本先取']],
-  useMax: [[-1, '持込数と同じ'], [0, '0個'], [1, '1個'], [2, '2個'], [3, '3個'], [4, '4個'], [5, '5個'], [6, '6個'], [7, '7個']],
+  useMax: [[-1, '持込数と同じ'], [0, '0個'], [1, '1個'], [2, '2個'], [3, '3個'], [4, '4個'], [5, '5個'], [6, '6個']],
   firstMode: [['random', 'ランダム（カードで決める）'], ['p1', 'P1が先攻'], ['p2', 'P2が先攻']],
   hlVer: [['v4', '全桁（ver4〜）'], ['v3', 'HIGH/LOWの個数（ver3）'], ['v12', '1桁を指定（ver1-2）']],
 };
@@ -361,7 +360,7 @@ function renderLobbyInner() {
     return players.length < 2 ? `<button class="btn tiny" data-role="${m.u}" data-to="player">対戦へ</button>` : '';
   };
   const row = (m, i) => `<div class="pslot ${m.u === app.me ? 'me' : ''}"><div class="pavatar">${m.cpu ? 'CPU' : 'P' + (i + 1)}</div>
-    <div class="pname">${esc(m.name)}${m.host ? ' <em>HOST</em>' : ''}${m.u === app.me ? ' <em class="you">YOU</em>' : ''}</div>
+    <div class="pname">${esc(m.name)}${m.host ? ' <em>HOST</em>' : ''}${m.u === app.me ? ' <em class="you">YOU</em>' : ''}</div>${m.u === app.me ? '<button class="btn tiny ghost rename" data-rename title="名前を変更">✎ 名前</button>' : ''}
     <div class="pstat ${m.online ? 'on' : 'off'}">${m.online ? 'ONLINE' : 'OFFLINE'}</div>${roleBtn(m)}</div>`;
   const sel = (key) => `<select data-set="${key}" ${host ? '' : 'disabled'}>${SET_OPTS[key].filter(([v]) => key !== 'useMax' || v <= st.equip).map(([v, l]) => `<option value="${v}" ${String(st[key]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const canStart = host && players.length === 2;
@@ -377,7 +376,7 @@ function renderLobbyInner() {
       </div>
       ${online && host && players.length < 2 ? `<div class="add-cpu">CPUを追加 <select id="add-cpu-level"><option value="easy">やさしい</option><option value="normal" selected>ふつう</option><option value="hard">つよい</option></select><button class="btn tiny" id="btn-add-cpu">追加</button></div>` : ''}
       ${online ? `<div class="specs"><div class="specs-head">観戦者 <b>${specs.length}</b></div>
-        <div class="spec-list">${specs.length ? specs.map((m) => `<div class="spec ${m.u === app.me ? 'me' : ''} ${m.online ? '' : 'off'}">👁 ${esc(m.name)}${m.host ? ' <em>HOST</em>' : ''}${roleBtn(m)}</div>`).join('') : '<div class="spec none">なし</div>'}</div></div>` : ''}
+        <div class="spec-list">${specs.length ? specs.map((m) => `<div class="spec ${m.u === app.me ? 'me' : ''} ${m.online ? '' : 'off'}">👁 ${esc(m.name)}${m.host ? ' <em>HOST</em>' : ''}${m.u === app.me ? '<button class="btn tiny ghost rename" data-rename title="名前を変更">✎</button>' : ''}${roleBtn(m)}</div>`).join('') : '<div class="spec none">なし</div>'}</div></div>` : ''}
       ${!online ? `<label class="row">CPUの強さ <select id="cpu-level">
         <option value="easy" ${app.cpuLevel === 'easy' ? 'selected' : ''}>やさしい</option>
         <option value="normal" ${app.cpuLevel === 'normal' ? 'selected' : ''}>ふつう</option>
@@ -398,7 +397,6 @@ function renderLobbyInner() {
         <label>最大アイテム使用数 ${sel('useMax')}</label>
         <label>HIGH&amp;LOWの仕様 ${sel('hlVer')}</label>
         <label>先攻・後攻 ${sel('firstMode')}</label>
-        <label>TIME延長 ${sel('timeItemSec')}</label>
       </div>
       <div class="set-sub">使用できるアイテム</div>
       <div class="pool">
@@ -425,6 +423,34 @@ function renderLobbyInner() {
   $('#btn-detail').onclick = () => detailModal(players, host);
   $$('#lobby [data-rmcpu]').forEach((b) => b.onclick = () => app.net.removeMember(b.dataset.rmcpu));
   const ac = $('#btn-add-cpu'); if (ac) ac.onclick = () => app.net.addCpu($('#add-cpu-level').value);
+  $$('#lobby [data-rename]').forEach((b) => b.onclick = renameModal);
+}
+
+/** ロビーに入った後で名前を変更 */
+function renameModal() {
+  const cur = app.mode === 'online' && app.meta && app.meta.players && app.meta.players[app.me] ? app.meta.players[app.me].name : app.name;
+  const m = openModal({
+    title: '名前を変更',
+    body: `<input id="rename-input" class="rename-input" maxlength="12" value="${esc(cur)}" autocomplete="off">`,
+    buttons: [
+      { label: 'キャンセル', cls: 'ghost' },
+      { label: '決定', cls: 'primary', onClick: async () => {
+        const v = ($('#rename-input').value || '').trim().slice(0, 12);
+        if (!v) { toast('名前を入力してください'); return false; }
+        app.name = v;
+        localStorage.setItem('numer0n_name', v);
+        const ni = $('#name-input'); if (ni) ni.value = v;
+        if (app.mode === 'online') {
+          const ok = await app.net.setName(v);
+          if (!ok) { toast('名前を変更できませんでした'); return false; }
+        } else renderLobby();
+        toast('名前を変更しました');
+      } },
+    ],
+  });
+  const inp = $('#rename-input', m);
+  inp.focus(); inp.select();
+  inp.onkeydown = (ev) => { if (ev.key === 'Enter') $$('.modal-btns .btn', m)[1].click(); };
 }
 
 function detailSummary(players) {
@@ -872,8 +898,7 @@ function logRows(log, who) {
       rows.push(`<div class="lrow litem" style="--ic:${R.ITEM_DEFS[e.item].color}">${itemHTML(e.item, 'xs')}<b>${itemName(e.item)}</b><span>${txt}</span></div>`);
     } else if (e.type === 'item') {
       let txt = '';
-      if (e.item === 'time') txt = `考慮時間 +${e.sec}秒`;
-      else if (e.item === 'double') txt = '2回コール';
+      if (e.item === 'double') txt = '2回コール';
       else continue;
       rows.push(`<div class="lrow litem" style="--ic:${R.ITEM_DEFS[e.item].color}">${itemHTML(e.item, 'xs')}<b>${itemName(e.item)}</b><span>${txt}</span></div>`);
     } else if (e.type === 'highlow') {
@@ -995,7 +1020,6 @@ function itemState(s, uid, key) {
   let done = false;
   if (['highlow', 'slash', 'target'].includes(key)) done = after.some((e) => e.type === key && e.by === uid);
   else if (key === 'shuffle' || key === 'change') done = after.some((e) => e.type === 'effect' && e.by === uid);
-  else if (key === 'time') done = after.some((e) => (e.type === 'call' && e.by === uid) || e.type === 'timeout');
   else if (key === 'double') {
     const r = after.findIndex((e) => e.type === 'double' && e.by === uid);
     const rest = r >= 0 ? after.slice(r + 1) : [];
@@ -1583,7 +1607,6 @@ async function animItem(e) {
   if (studio) studio.setMonitor(itemMon);
   await sleep(400);
   // 効果がすぐ決まるアイテムはここで表示（TARGET / SHUFFLE / CHANGE は映像のあと本人が決める）
-  if (e.item === 'time') return infoCut('time', `${whose(e.by)}の考慮時間`, `<div class="bignum">+${e.sec}秒</div>`);
   if (e.item === 'double') return infoCut('double', 'このターン2回コールできます', `<p>${whose(R.other(s, e.by))}が開示させる桁を選びます</p>`);
 }
 
@@ -1732,17 +1755,70 @@ function goPuzzle() {
   show('scr-puzzle');
   sound.bgm('bgm_title');
   if (studio) { studio.setShot('seat', 1.4); studio.setOpponent(null); studio.setCelebrate(false); studio.setMonitor({ mode: 'text', big: '詰めヌメロン', small: 'PUZZLE β', size: 100 }); studio.setConsole('PUZZLE'); }
-  newPuzzle();
+  renderPuzzleSelect();
 }
 
-function newPuzzle() {
+const PZ_LEVELS = [['normal', 'ふつう', 'コール＋アイテムのヒント'], ['hard', 'むずかしい', 'コールのヒントのみ・少なめ']];
+const pzLevelName = (v) => (PZ_LEVELS.find((l) => l[0] === v) || PZ_LEVELS[0])[1];
+
+/** スタート画面：桁数・難易度を選ぶ */
+function renderPuzzleSelect() {
+  pz.phase = 'select'; pz.token = (pz.token || 0) + 1;
+  stopPuzzleTimer();
+  if (studio) { studio.setCelebrate(false); studio.setMonitor({ mode: 'text', big: '詰めヌメロン', small: 'PUZZLE β', size: 100 }); }
+  const root = $('#puzzle');
+  const best = (d, lv) => { const v = localStorage.getItem(`numer0n_pz_best_${d}_${lv}`); return v ? fmtTime(+v) : '--:--.--'; };
+  root.innerHTML = `
+    <div class="pz-select panel">
+      <div class="pz-sel-title">詰めヌメロン <small>β</small></div>
+      <p class="pz-sel-lead">ヒントから相手の番号をひとつに絞り込み、正解までのタイムを競います。</p>
+      <div class="pz-sel-head">桁数</div>
+      <div class="pz-sel-row">${[3, 4].map((d) => `<button class="btn ${pz.D === d ? 'primary' : 'ghost'}" data-pzd="${d}">${d}桁</button>`).join('')}</div>
+      <div class="pz-sel-head">難易度</div>
+      <div class="pz-sel-row">${PZ_LEVELS.map(([v, l, n]) => `<button class="btn ${pz.level === v ? 'primary' : 'ghost'}" data-pzl="${v}">${l}<small>${n}</small></button>`).join('')}</div>
+      <div class="pz-sel-best">BEST <b>${best(pz.D, pz.level)}</b></div>
+      <div class="pz-sel-btns">
+        <button class="btn ghost" id="pz-back">もどる</button>
+        <button class="btn primary big" id="pz-start">START</button>
+      </div>
+    </div>`;
+  $$('[data-pzd]', root).forEach((b) => b.onclick = () => { pz.D = +b.dataset.pzd; localStorage.setItem('numer0n_pz_d', pz.D); renderPuzzleSelect(); });
+  $$('[data-pzl]', root).forEach((b) => b.onclick = () => { pz.level = b.dataset.pzl; localStorage.setItem('numer0n_pz_lv', pz.level); renderPuzzleSelect(); });
+  $('#pz-back').onclick = goMenu;
+  $('#pz-start').onclick = startPuzzle;
+  bindSfx(root);
+}
+
+/** 問題を作り、3カウントのあとに出題 */
+async function startPuzzle() {
+  if (pz.phase === 'count') return;
+  pz.phase = 'count';
+  const token = ++pz.token;
+  stopPuzzleTimer();
+  if (studio) studio.setCelebrate(false);
+  const root = $('#puzzle');
+  root.innerHTML = `<div class="pz-count"><div class="pz-count-info">${pz.D}桁・${pzLevelName(pz.level)}</div><b></b></div>`;
+  await sleep(30);
   pz.puzzle = generatePuzzle(pz.D, pz.level);
   pz.input = ''; pz.miss = 0; pz.cleared = false; pz.tries = [];
+  const num = $('.pz-count b', root);
+  for (const n of ['3', '2', '1']) {
+    if (token !== pz.token || app.screen !== 'scr-puzzle') return;
+    num.textContent = n; num.classList.remove('go'); num.style.animation = 'none'; void num.offsetWidth; num.style.animation = '';
+    if (studio) studio.setMonitor({ mode: 'text', big: n, small: 'READY', size: 160 });
+    sound.play('count');
+    await sleep(900);
+  }
+  if (token !== pz.token || app.screen !== 'scr-puzzle') return;
+  num.textContent = 'START'; num.classList.add('go'); num.style.animation = 'none'; void num.offsetWidth; num.style.animation = '';
+  sound.play('go');
+  if (studio) studio.setMonitor({ mode: 'text', big: '詰めヌメロン', small: `${pz.D}桁・${pzLevelName(pz.level)}`, size: 100 });
+  await sleep(550);
+  if (token !== pz.token || app.screen !== 'scr-puzzle') return;
+  pz.phase = 'play';
   pz.start = performance.now();
-  stopPuzzleTimer();
   pz.timer = setInterval(() => { const t = $('#pz-time'); if (t && !pz.cleared) t.textContent = fmtTime(performance.now() - pz.start); }, 50);
   renderPuzzle(true);
-  sound.play('ready');
 }
 
 function clueRow(c, i) {
@@ -1773,9 +1849,8 @@ function renderPuzzle(full) {
       <div class="panel log log-me pz-log"><div class="panel-head">HINT <small>答えは1通りに決まります</small></div><div class="log-list">${p.clues.map((c) => clueRow(c, c.type === 'call' ? ++n : 0)).join('')}</div></div>
       <div class="panel log log-opp pz-side">
         <div class="panel-head">SETTING</div>
-        <div class="pz-opt"><span>桁数</span>${[3, 4].map((d) => `<button class="btn tiny ${pz.D === d ? 'primary' : 'ghost'}" data-pzd="${d}">${d}桁</button>`).join('')}</div>
-        <div class="pz-opt"><span>難易度</span>${[['normal', 'ふつう'], ['hard', 'むずかしい']].map(([v, l]) => `<button class="btn tiny ${pz.level === v ? 'primary' : 'ghost'}" data-pzl="${v}">${l}</button>`).join('')}</div>
-        <p class="note">ふつう：アイテムのヒントあり<br>むずかしい：コールのヒントのみ・少なめ</p>
+        <div class="pz-opt"><span>桁数</span><b>${p.D}桁</b></div>
+        <div class="pz-opt"><span>難易度</span><b>${pzLevelName(pz.level)}</b></div>
         <div class="panel-head">ANSWER LOG</div><div class="log-list pz-tries"></div>
       </div>
       <div class="input-area active">
@@ -1785,16 +1860,16 @@ function renderPuzzle(full) {
       </div>
       <div class="hud-btns">
         <button class="btn small ghost" id="pz-memo">✎ MEMO</button>
-        <button class="btn small ghost" id="pz-new">NEW</button>
+        <button class="btn small ghost" id="pz-new">NEXT</button>
+        <button class="btn small ghost" id="pz-setting">設定</button>
         <button class="btn small ghost" id="pz-quit">やめる</button>
       </div>`;
     $$('[data-pz]', root).forEach((b) => b.onclick = () => puzzleKey(b.dataset.pz));
     $('#pz-ans').onclick = puzzleAnswer;
     $('#pz-memo').onclick = () => memo.toggle();
-    $('#pz-new').onclick = newPuzzle;
+    $('#pz-new').onclick = startPuzzle;
+    $('#pz-setting').onclick = renderPuzzleSelect;
     $('#pz-quit').onclick = goMenu;
-    $$('[data-pzd]', root).forEach((b) => b.onclick = () => { pz.D = +b.dataset.pzd; localStorage.setItem('numer0n_pz_d', pz.D); newPuzzle(); });
-    $$('[data-pzl]', root).forEach((b) => b.onclick = () => { pz.level = b.dataset.pzl; localStorage.setItem('numer0n_pz_lv', pz.level); newPuzzle(); });
     bindSfx(root);
   }
   setHTML($('.call-slots', root), Array.from({ length: p.D }, (_, i) => pz.input[i] != null ? cardHTML(pz.input[i], 'slot filled') : '<div class="card slot empty"></div>').join(''));
@@ -1805,14 +1880,14 @@ function renderPuzzle(full) {
 }
 
 function puzzleKey(k) {
-  const p = pz.puzzle; if (!p || pz.cleared) return;
+  const p = pz.puzzle; if (!p || pz.cleared || pz.phase !== 'play') return;
   if (k === 'del') pz.input = pz.input.slice(0, -1);
   else if (pz.input.length < p.D && !pz.input.includes(k)) { pz.input += k; sound.play('key', { n: pz.input.length }); }
   renderPuzzle();
 }
 
 async function puzzleAnswer() {
-  const p = pz.puzzle; if (!p || pz.cleared || pz.input.length !== p.D) return;
+  const p = pz.puzzle; if (!p || pz.phase !== 'play' || pz.cleared || pz.input.length !== p.D) return;
   const num = pz.input; pz.input = '';
   if (num === p.secret) {
     pz.cleared = true;
@@ -1856,7 +1931,7 @@ window.addEventListener('keydown', (e) => {
   if (app.screen === 'scr-puzzle') {
     if (/^[0-9]$/.test(e.key)) puzzleKey(e.key);
     else if (e.key === 'Backspace') puzzleKey('del');
-    else if (e.key === 'Enter') puzzleAnswer();
+    else if (e.key === 'Enter') { if (pz.phase === 'select') startPuzzle(); else puzzleAnswer(); }
     return;
   }
   if (app.screen === 'scr-game' && !isSpec()) {

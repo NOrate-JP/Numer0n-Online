@@ -132,6 +132,8 @@ export class Sound {
   s_click() { this.tone(1400, 0.04, { type: 'square', gain: 0.06, verb: 0, filter: { freq: 3000 } }); this.tone(2100, 0.05, { gain: 0.05, at: 0.01, verb: 0.1 }); }
   s_hover() { this.tone(2400, 0.02, { gain: 0.015, verb: 0 }); }
   s_key(o) { const f = 660 + (o.n || 0) * 40; this.tone(f, 0.08, { type: 'triangle', gain: 0.14, verb: 0.15 }); this.tone(f * 2, 0.05, { gain: 0.05 }); }
+  s_count() { this.tone(880, 0.16, { type: 'square', gain: 0.09, verb: 0.2, filter: { freq: 2600 } }); this.tone(1760, 0.1, { gain: 0.04 }); }
+  s_go() { [1046.5, 1318.5, 1568].forEach((f, i) => this.tone(f, 0.45, { type: 'triangle', gain: 0.14, at: i * 0.03, verb: 0.4 })); this.boom(0, 0.3); }
   s_ready() { [784, 1175].forEach((f, i) => this.tone(f, 0.18, { type: 'triangle', gain: 0.18, at: i * 0.08 })); }
   s_title() {
     this.boom(0, 0.6);
