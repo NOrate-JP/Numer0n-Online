@@ -128,6 +128,7 @@ export class CpuAgent {
     if (!s) return;
     if (s.phase === 'setup') { this.kn = null; if (!(s.setup[this.uid] && s.setup[this.uid].ready)) this.doSetup(s); return; }
     if (s.phase === 'gameover') { this.doNext(s); return; }
+    if (s.phase === 'order') { this.doPickOrder(s); return; }
     if (s.phase !== 'play') return;
     if (!this.kn || this.kn.game !== s.game) {
       this.kn = new Knowledge(this.uid, s.settings.digits, R.allowedNums(s.settings, this.uid), R.allowedNums(s.settings, R.other(s, this.uid)));
@@ -153,20 +154,36 @@ export class CpuAgent {
     const items = [];
     const left = pool.slice();
     while (items.length < st.equip && left.length) {
-      const ok = left.filter((k) => !(st.noHLSlash && ((k === 'slash' && items.includes('highlow')) || (k === 'highlow' && items.includes('slash')))));
+      const ok = left.slice();
       if (!ok.length) break;
       // 防御ばかり／攻撃ばかりにならないよう、片方が無ければもう片方を優先
       const hasAtk = items.some((k) => R.ITEM_DEFS[k].kind === 'attack'), hasDef = items.some((k) => R.ITEM_DEFS[k].kind === 'defense');
       let cand = ok;
       if (items.length >= 1 && !hasAtk && ok.some((k) => R.ITEM_DEFS[k].kind === 'attack')) cand = ok.filter((k) => R.ITEM_DEFS[k].kind === 'attack');
       else if (items.length >= 1 && !hasDef && Math.random() < 0.6 && ok.some((k) => R.ITEM_DEFS[k].kind === 'defense')) cand = ok.filter((k) => R.ITEM_DEFS[k].kind === 'defense');
-      const total = cand.reduce((a, k) => a + (W[k] || 1), 0);
+      // 同時使用禁止なら、HIGH&LOW と SLASH の両方を持つのは控えめに
+      const w = (k) => (W[k] || 1) * (st.noHLSlash && ((k === 'slash' && items.includes('highlow')) || (k === 'highlow' && items.includes('slash'))) ? 0.25 : 1);
+      const total = cand.reduce((a, k) => a + w(k), 0);
       let r = Math.random() * total, pick = cand[0];
-      for (const k of cand) { r -= W[k] || 1; if (r <= 0) { pick = k; break; } }
+      for (const k of cand) { r -= w(k); if (r <= 0) { pick = k; break; } }
       items.push(pick); left.splice(left.indexOf(pick), 1);
     }
     const num = rnd(R.allNumbers(st.digits, R.allowedNums(st, this.uid)));
     await this.player.setup(num, items.slice(0, st.equip));
+    this.busy = false;
+  }
+
+  /** 先攻後攻カード：少し迷ってから空いているカードを選ぶ */
+  async doPickOrder(s) {
+    if (this.busy || !s.order || s.order.picks[this.uid] != null) return;
+    this.busy = true;
+    await sleep(1200 + Math.random() * 2200);
+    const cur = this.player.state;
+    if (cur && cur.phase === 'order' && cur.order.picks[this.uid] == null) {
+      const taken = Object.values(cur.order.picks);
+      const free = [...Array(10).keys()].filter((i) => !taken.includes(i));
+      if (free.length) await this.player.pickOrder(free[Math.floor(Math.random() * free.length)]);
+    }
     this.busy = false;
   }
 
@@ -209,7 +226,7 @@ export class CpuAgent {
     this.kn.ingest(cur.log);
     const n = this.kn.cands.length;
     const mine = cur.items[this.uid] || {};
-    const has = (k) => mine[k] === 'unused' && R.usedCount(cur, this.uid) < R.useLimit(cur.settings);
+    const has = (k) => mine[k] === 'unused' && R.usedCount(cur, this.uid) < R.useLimit(cur.settings) && !R.itemBlocked(cur, this.uid, k);
 
     // ---- 攻撃アイテム ----
     if (!cur.attackUsed && !cur.itemsLocked) {

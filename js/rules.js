@@ -25,18 +25,21 @@ export const DEFAULT_SETTINGS = {
   useMax: -1,           // 最大アイテム使用数（-1 = 持込数と同じ）
   hlVer: 'v4',          // HIGH&LOWの仕様：v12=1桁指定 / v3=HIGH・LOWの個数 / v4=全桁（現行）
   pool: { double: true, highlow: true, target: true, slash: true, shuffle: true, change: true },
-  noHLSlash: false,     // HIGH&LOW と SLASH の同時装備禁止（第11回ルール）
+  noHLSlash: false,     // HIGH&LOW と SLASH の同時使用禁止（装備はできるが、1試合で両方は使えない）
+  noRandom: false,      // ランダム禁止（番号設定・SHUFFLEの「ランダム」ボタンを使えない）
   turnSec: 90,          // 考慮時間（0 = 無制限）
   cooldownSec: 10,      // 相手のジャッジ後、攻撃側が行動できない時間（防御タイム）
   winsNeeded: 1,        // 何ゲーム先取
   finalChance: false,   // 先攻が当てたら後攻に最後の1ターン（同時なら引き分け）
-  firstMode: 'random',  // 先攻後攻：random=カードを引いて決める / p1=P1が先攻 / p2=P2が先攻
+  firstMode: 'pick',    // 先攻後攻：pick=ランダム（伏せた0〜9から各自が選ぶ） / auto=ランダム（演出なし） / p1=P1が先攻 / p2=P2が先攻
   itemMovie: true,      // アイテム使用時にモニターで映像を流す
   revealButton: true,   // 判定・アイテム結果を「公開ボタン」で公開（人間同士のオンライン対戦）
   startMs: 2200,        // ゲームスタートBGMの長さ(ms)。ホストが開始時に書き込む
   perPlayer: {},        // { uid: { items: [使用可能アイテム] | null, nums: '使用可能な数字' | null } }
 };
 
+export const ITEMS_SHOW_MS = 4000;
+export const ORDER_PICK_MS = 15000;  // 先攻後攻カードを選ぶ制限時間  // 試合開始前に両者の装備アイテムを見せる時間
 export const ORDER_MS = 4400;       // 先攻決め演出の時間（このあとゲームスタートBGM）
 export const REVEAL_MS = 4200;      // コール判定演出の最低時間
 export const INFO_MS = 3000;
@@ -139,11 +142,12 @@ export function sanitizeSettings(raw) {
   s.winsNeeded = Math.max(1, Math.min(5, +s.winsNeeded || 1));
   s.finalChance = !!s.finalChance;
   s.noHLSlash = !!s.noHLSlash;
+  s.noRandom = !!s.noRandom;
   s.useMax = Number.isFinite(+s.useMax) ? Math.max(-1, Math.min(+s.useMax, s.equip)) : -1;
   s.hlVer = ['v12', 'v3', 'v4'].includes(s.hlVer) ? s.hlVer : 'v4';
   s.itemMovie = s.itemMovie !== false;
   s.revealButton = s.revealButton !== false;
-  s.firstMode = ['random', 'p1', 'p2'].includes(s.firstMode) ? s.firstMode : 'random';
+  s.firstMode = ['pick', 'auto', 'p1', 'p2'].includes(s.firstMode) ? s.firstMode : 'pick';
   const vm = {};
   for (const k of ITEM_ORDER) { const v = Number(s.videoMs && s.videoMs[k]); if (v > 0) vm[k] = Math.min(v, 15000); }
   s.videoMs = vm;
@@ -165,7 +169,6 @@ export function validateItems(items, settings, uid) {
   if (new Set(items).size !== items.length) return false;
   const ok = allowedItems(settings, uid);
   if (!items.every((k) => ITEM_DEFS[k] && ok.includes(k))) return false;
-  if (settings.noHLSlash && items.includes('highlow') && items.includes('slash')) return false;
   return true;
 }
 
@@ -192,6 +195,10 @@ export function norm(s) {
     s.secretVer[u] = s.secretVer[u] || 0;
   }
   if (s.pending === undefined) s.pending = null;
+  if (s.order && s.order.mode === 'pick') {
+    s.order.picks = s.order.picks || {};
+    if (s.order.cards && !Array.isArray(s.order.cards)) s.order.cards = Object.values(s.order.cards);
+  }
   return s;
 }
 
@@ -216,9 +223,16 @@ export function canDefend(s, uid, now) {
     && (now == null || now >= (s.turnStartAt || 0) - 250);
 }
 
+/** HIGH&LOW と SLASH の同時使用禁止で、このアイテムが使えなくなっているか */
+export function itemBlocked(s, uid, key) {
+  if (!s || !s.settings || !s.settings.noHLSlash) return false;
+  const pair = key === 'highlow' ? 'slash' : key === 'slash' ? 'highlow' : null;
+  return !!(pair && s.items && s.items[uid] && s.items[uid][pair] === 'used');
+}
+
 export function hasUnused(s, uid, kind) {
   if (s.settings && usedCount(s, uid) >= useLimit(s.settings)) return false;   // 使用数の上限
-  return Object.entries((s.items && s.items[uid]) || {}).some(([k, v]) => v === 'unused' && ITEM_DEFS[k] && ITEM_DEFS[k].kind === kind);
+  return Object.entries((s.items && s.items[uid]) || {}).some(([k, v]) => v === 'unused' && ITEM_DEFS[k] && ITEM_DEFS[k].kind === kind && !itemBlocked(s, uid, k));
 }
 
 /** アイテムボタンを押せるか（'attack' | 'defense' | null） */
@@ -278,7 +292,10 @@ export function submitSetup(s, uid, items, now) {
   if (!s || s.phase !== 'setup' || !s.seats.includes(uid)) return undefined;
   if (!validateItems(items, s.settings, uid)) return undefined;
   s.setup[uid] = { ready: true, items: items.slice() };
-  if (s.seats.every((u) => s.setup[u] && s.setup[u].ready)) startGame(s, now);
+  if (s.seats.every((u) => s.setup[u] && s.setup[u].ready)) {
+    if (s.settings.firstMode === 'pick') enterOrder(s, now);
+    else startGame(s, now);
+  }
   return s;
 }
 
@@ -289,12 +306,55 @@ export function cancelSetup(s, uid) {
   return s;
 }
 
+/** 先攻・後攻：伏せた 0〜9 のカードから各自が1枚選ぶフェーズへ */
+function enterOrder(s, now) {
+  const cards = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  for (let i = cards.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cards[i], cards[j]] = [cards[j], cards[i]]; }
+  s.phase = 'order';
+  s.order = { mode: 'pick', cards, picks: {}, until: now + ORDER_PICK_MS };
+}
+
+/** 先攻・後攻カードを選ぶ（idx = 並んだカードの位置 0〜9） */
+export function actPickOrder(s, uid, idx, now) {
+  s = norm(s);
+  if (!s || s.phase !== 'order' || !s.seats.includes(uid) || !s.order) return undefined;
+  const o = s.order;
+  if (o.picks[uid] != null || !(idx >= 0 && idx < 10)) return undefined;
+  if (Object.values(o.picks).includes(idx)) return undefined;
+  o.picks[uid] = idx;
+  if (s.seats.every((u) => o.picks[u] != null)) startGame(s, now);
+  return s;
+}
+
+/** 時間切れ：選んでいない人のカードをランダムに決める */
+export function actOrderTimeout(s, now) {
+  s = norm(s);
+  if (!s || s.phase !== 'order' || !s.order || now < s.order.until) return undefined;
+  const o = s.order;
+  for (const u of s.seats) {
+    if (o.picks[u] != null) continue;
+    const free = [...Array(10).keys()].filter((i) => !Object.values(o.picks).includes(i));
+    o.picks[u] = free[Math.floor(Math.random() * free.length)];
+    o.auto = Object.assign(o.auto || {}, { [u]: true });
+  }
+  startGame(s, now);
+  return s;
+}
+
 function startGame(s, now) {
   const [u0, u1] = s.seats;
   const mode = s.settings.firstMode;
   if (mode === 'p1' || mode === 'p2') {
     // 設定で先攻を固定（カードは引かない）
     s.order = { draws: null, first: mode === 'p1' ? u0 : u1, fixed: true };
+  } else if (mode === 'pick' && s.order && s.order.mode === 'pick') {
+    // 各自が選んだカード
+    const o = s.order;
+    const a = o.cards[o.picks[u0]], b = o.cards[o.picks[u1]];
+    s.order = { draws: { [u0]: a, [u1]: b }, first: a < b ? u0 : u1, picked: true };
+  } else if (mode === 'auto') {
+    // ランダム（演出なし）
+    s.order = { draws: null, first: s.seats[Math.floor(Math.random() * 2)], random: true };
   } else {
     const a = Math.floor(Math.random() * 10);
     let b = Math.floor(Math.random() * 9);
@@ -314,8 +374,9 @@ function startGame(s, now) {
   s.phase = 'play';
   s.turnNo = 0;
   s.log = [];
-  s.startAt = now + ORDER_MS + s.settings.startMs + 300;
-  pushLog(s, { type: 'start', first, draws: s.order.draws || null, fixed: !!s.order.fixed }, now);
+  const anyItems = s.seats.some((u) => Object.keys(s.items[u]).length);
+  s.startAt = now + ORDER_MS + (anyItems ? ITEMS_SHOW_MS : 0) + s.settings.startMs + 300;
+  pushLog(s, { type: 'start', first, draws: s.order.draws || null, fixed: !!s.order.fixed, random: !!s.order.random, picked: !!s.order.picked }, now);
   beginTurn(s, first, s.startAt, true);
   norm(s);
 }
@@ -386,6 +447,7 @@ export function actAttack(s, uid, key, args, now) {
   if (!def || def.kind !== 'attack') return undefined;
   if (s.items[uid][key] !== 'unused') return undefined;
   if (usedCount(s, uid) >= useLimit(s.settings)) return undefined;
+  if (itemBlocked(s, uid, key)) return undefined;
   if (!takeDeclare(s, uid, 'attack', now)) return undefined;
   if (!canAct(s, uid, now) || s.attackUsed || s.itemsLocked) return undefined;
   s.items[uid][key] = 'used';

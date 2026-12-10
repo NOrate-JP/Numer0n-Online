@@ -331,7 +331,7 @@ const SET_OPTS = {
   cooldownSec: [[0, 'なし'], [3, '3秒'], [5, '5秒'], [10, '10秒']],
   winsNeeded: [[1, '1本勝負'], [2, '2本先取'], [3, '3本先取']],
   useMax: [[-1, '持込数と同じ'], [0, '0個'], [1, '1個'], [2, '2個'], [3, '3個'], [4, '4個'], [5, '5個'], [6, '6個']],
-  firstMode: [['random', 'ランダム（カードで決める）'], ['p1', 'P1が先攻'], ['p2', 'P2が先攻']],
+  firstMode: [['pick', 'ランダム（選択あり）'], ['auto', 'ランダム（演出なし）'], ['p1', 'P1が先攻'], ['p2', 'P2が先攻']],
   hlVer: [['v4', '全桁（ver4〜）'], ['v3', 'HIGH/LOWの個数（ver3）'], ['v12', '1桁を指定（ver1-2）']],
 };
 
@@ -402,7 +402,8 @@ function renderLobbyInner() {
       <div class="pool">
         ${R.ITEM_ORDER.map((k) => `<label class="pool-item ${st.pool[k] ? 'on' : ''}">${itemHTML(k, 'sm')}<input type="checkbox" data-pool="${k}" ${st.pool[k] ? 'checked' : ''} ${host ? '' : 'disabled'}><span>${itemName(k)}<small>${R.ITEM_DEFS[k].kind === 'attack' ? '攻撃' : '防御'}</small></span></label>`).join('')}
       </div>
-      <label class="chk"><input type="checkbox" data-flag="noHLSlash" ${st.noHLSlash ? 'checked' : ''} ${host ? '' : 'disabled'}> HIGH&amp;LOW と SLASH の同時装備を禁止</label>
+      <label class="chk"><input type="checkbox" data-flag="noHLSlash" ${st.noHLSlash ? 'checked' : ''} ${host ? '' : 'disabled'}> HIGH&amp;LOW と SLASH の同時使用を禁止 <small class="vids">（装備はできるが、1試合で使えるのはどちらか1つ）</small></label>
+      <label class="chk"><input type="checkbox" data-flag="noRandom" ${st.noRandom ? 'checked' : ''} ${host ? '' : 'disabled'}> ランダム禁止 <small class="vids">（番号設定・SHUFFLEの「ランダム」ボタンを使えない）</small></label>
       <label class="chk"><input type="checkbox" data-flag="finalChance" ${st.finalChance ? 'checked' : ''} ${host ? '' : 'disabled'}> 先攻が当てたら後攻にラストチャンス</label>
       <label class="chk"><input type="checkbox" data-flag="itemMovie" ${st.itemMovie ? 'checked' : ''} ${host ? '' : 'disabled'}> アイテム使用時にモニターで映像を流す <small class="vids">${vids.length ? '映像あり：' + vids.map(itemName).join(' / ') : '映像ファイルなし'}</small></label>
       <label class="chk"><input type="checkbox" data-flag="revealButton" ${st.revealButton ? 'checked' : ''} ${host ? '' : 'disabled'}> 判定・アイテム結果を「公開ボタン」で公開する <small class="vids">（人間同士のオンライン対戦のみ）</small></label>
@@ -610,9 +611,11 @@ function onGameState(s) {
   if (key !== lastPhaseKey) {
     lastPhaseKey = key;
     if (s.phase === 'setup') enterSetup();
+    else if (s.phase === 'order') enterOrder();
     else if (s.phase === 'play' || s.phase === 'gameover') enterGame();
   }
   if (s.phase === 'setup') renderSetup();
+  else if (s.phase === 'order') renderOrder();
   else { director.feed(s); renderGame(); checkPendingPrompts(); checkDeclare(s); checkCallPending(s); }
 }
 
@@ -639,6 +642,61 @@ function enterSetup() {
   sound.setMatch(true);
   sound.bgm(null);
   renderSetup(true);
+}
+
+// -------------------------------------------------------------
+//  先攻・後攻：伏せた 0〜9 のカードから1枚選ぶ
+// -------------------------------------------------------------
+function enterOrder() {
+  hideResult(); closeModal(true);
+  $('#cutin').innerHTML = '';
+  if (app.screen !== 'scr-setup') show('scr-setup');
+  if (studio) { studio.setShot('seat', 1.6); studio.setOpponent(app.names[app.opp] || 'OPPONENT'); studio.setMonitor({ mode: 'text', big: '先攻・後攻', small: 'カードを選んでください' }); studio.setConsole('ORDER'); }
+  sound.setMatch(true);
+  $('#setup')._sig = null;
+  renderOrder();
+  clearInterval(enterOrder._iv);
+  enterOrder._iv = setInterval(() => {
+    const s = app.state;
+    if (!s || s.phase !== 'order') { clearInterval(enterOrder._iv); return; }
+    const bar = $('#order-timer i'), sec = $('#order-sec');
+    const left = Math.max(0, s.order.until - now());
+    if (bar) bar.style.width = (left / R.ORDER_PICK_MS * 100) + '%';
+    if (sec) sec.textContent = Math.ceil(left / 1000);
+  }, 100);
+}
+
+function renderOrder() {
+  const s = app.state; if (!s || s.phase !== 'order' || !s.order) return;
+  const o = s.order, root = $('#setup');
+  const sig = JSON.stringify(['order', o.picks, s.game]);
+  if (root._sig === sig) return;
+  root._sig = sig;
+  const spec = isSpec();
+  const owner = {};
+  for (const u of s.seats) if (o.picks[u] != null) owner[o.picks[u]] = u;
+  const mine = spec ? null : o.picks[app.me];
+  const waitTxt = s.seats.filter((u) => o.picks[u] == null).map((u) => esc(app.names[u] || '')).join('・');
+  const left = Math.max(0, o.until - now());
+  root.innerHTML = `<div class="order-pick panel">
+    <div class="op-title">先攻・後攻を決めます</div>
+    <div class="op-lead">伏せられた 0〜9 のカードから1枚選んでください。<b>小さい数字</b>を引いた方が先攻です。</div>
+    <div class="op-cards">${[...Array(10).keys()].map((i) => {
+      const u = owner[i];
+      const cls = u == null ? 'free' : u === app.me ? 'mine' : 'taken';
+      return `<button class="op-card ${cls}" data-oi="${i}" ${u != null || mine != null || spec ? 'disabled' : ''}>${cardHTML(null)}${u != null ? `<span class="op-who">${u === app.me ? 'YOU' : esc(app.names[u] || '')}</span>` : ''}</button>`;
+    }).join('')}</div>
+    <div class="op-status">${waitTxt ? `${waitTxt} が選んでいます… <span id="order-sec">${Math.ceil(left / 1000)}</span>` : '決定！'}</div>
+    <div class="timer-bar" id="order-timer"><i style="width:${left / R.ORDER_PICK_MS * 100}%"></i></div>
+  </div>`;
+  $$('.op-card.free:not([disabled])', root).forEach((b) => b.onclick = () => {
+    if (!app.player.pickOrder) return;
+    sound.play('draw');
+    $$('.op-card', root).forEach((x) => x.disabled = true);
+    b.classList.add('mine');
+    app.player.pickOrder(+b.dataset.oi);
+  });
+  bindSfx(root);
 }
 
 const SETUP_SCROLL = ['#setup', '.setup-body', '.setup-items', '.setup-num'];
@@ -699,7 +757,7 @@ function renderSetupInner(force) {
               <div class="ic-desc">${R.itemDesc(k, st)}</div>${on ? `<i class="ic-no">${setupSel.items.indexOf(k) + 1}</i>` : ''}</button>`;
           }).join('')}
         </div>
-        ${conflict ? '<p class="warn">HIGH&amp;LOW と SLASH は同時に装備できません</p>' : ''}
+        ${conflict ? '<p class="warn">⚠ HIGH&amp;LOW と SLASH は同時に使用することはできません！（どちらか1つを使うと、もう片方は使えなくなります）</p>' : ''}
       </div>
       <div class="panel setup-num">
         <div class="panel-head">NUMBER SET <small>同じ数字は使えません</small></div>
@@ -708,7 +766,7 @@ function renderSetupInner(force) {
         <div class="num-btns">
           <button class="btn small ghost" id="num-clear">クリア</button>
           <button class="btn small ghost" id="num-back">1つ戻す</button>
-          <button class="btn small ghost" id="num-rand">ランダム</button>
+          ${st.noRandom ? '' : '<button class="btn small ghost" id="num-rand">ランダム</button>'}
         </div>
       </div>
     </div>
@@ -737,7 +795,7 @@ function renderSetupInner(force) {
   });
   $('#num-clear').onclick = () => { setupSel.num = ''; renderSetup(); };
   $('#num-back').onclick = () => { setupSel.num = setupSel.num.slice(0, -1); renderSetup(); };
-  $('#num-rand').onclick = () => { const all = R.allNumbers(D, nums); setupSel.num = all[Math.floor(Math.random() * all.length)]; sound.play('shuffle'); renderSetup(); };
+  if ($('#num-rand')) $('#num-rand').onclick = () => { const all = R.allNumbers(D, nums); setupSel.num = all[Math.floor(Math.random() * all.length)]; sound.play('shuffle'); renderSetup(); };
   $('#btn-ready').onclick = async () => {
     if (!R.validateItems(setupSel.items, st, app.me) || !R.isValidNumber(setupSel.num, D, nums)) return;
     localStorage.setItem('numer0n_items', JSON.stringify(setupSel.items));
@@ -888,14 +946,18 @@ function logRows(log, who) {
   let callNo = 0;
   const D = app.state.settings.digits;
   for (const e of log) {
+    // 防御アイテム（SHUFFLE / CHANGE）は相手側の履歴に、使われたタイミングで差し込む
+    if (e.type === 'effect' && e.by !== who && (e.item === 'shuffle' || e.item === 'change')) {
+      const txt = e.item === 'change' ? `${R.posLabel(e.pos, D)} を交換（${e.hl === 'H' ? 'HIGH' : 'LOW'}）` : '番号を並べ替えた';
+      const user = isSpec() ? esc(app.names[e.by] || '') : (e.by === app.me ? 'あなた' : '相手');
+      rows.push(`<div class="lrow litem def-in" style="--ic:${R.ITEM_DEFS[e.item].color}">${itemHTML(e.item, 'xs')}<b>${itemName(e.item)}</b><span><small class="def-by">${user}が使用</small>${txt}</span></div>`);
+      continue;
+    }
     if (e.by !== who) continue;
     if (e.type === 'call') {
       callNo++;
       const res = e.eat === 0 && e.bite === 0 ? '<span class="zero">0E 0B</span>' : `<span class="e">${e.eat}<i>EAT</i></span><span class="b">${e.bite}<i>BITE</i></span>`;
       rows.push(`<div class="lrow call ${e.eat === D ? 'hit' : ''}"><span class="no">${callNo}</span><span class="num">${e.num.split('').map((d) => `<i>${d}</i>`).join('')}</span><span class="res">${res}</span></div>`);
-    } else if (e.type === 'effect') {
-      const txt = e.item === 'change' ? `${R.posLabel(e.pos, D)} を交換（${e.hl === 'H' ? 'HIGH' : 'LOW'}）` : '番号を並べ替えた';
-      rows.push(`<div class="lrow litem" style="--ic:${R.ITEM_DEFS[e.item].color}">${itemHTML(e.item, 'xs')}<b>${itemName(e.item)}</b><span>${txt}</span></div>`);
     } else if (e.type === 'item') {
       let txt = '';
       if (e.item === 'double') txt = '2回コール';
@@ -1013,6 +1075,8 @@ function itemState(s, uid, key) {
   const use = log.find((e) => e.type === 'item' && e.by === uid && e.item === key);
   if (!use) {
     const usedShown = log.filter((e) => e.type === 'item' && e.by === uid).length;
+    const pair = key === 'highlow' ? 'slash' : key === 'slash' ? 'highlow' : null;
+    if (s.settings.noHLSlash && pair && log.some((e) => e.type === 'item' && e.by === uid && e.item === pair)) return 'locked';
     return usedShown >= R.useLimit(s.settings) ? 'locked' : 'unused';
   }
   if (s.phase === 'gameover' && director.idle()) return 'used';
@@ -1128,13 +1192,13 @@ function openItemSelect(side, pid) {
   const list = Object.entries(s.items[app.me] || {}).filter(([k, v]) => v === 'unused' && R.ITEM_DEFS[k].kind === side).map(([k]) => k);
   const body = document.createElement('div');
   body.innerHTML = `<p class="decl-lead">使用するアイテムを宣言してください</p>${timerBarHTML(s.pending)}
-    <div class="decl-grid">${list.map((k) => `<button class="decl-item" data-k="${k}" style="--ic:${R.ITEM_DEFS[k].color}">${itemHTML(k)}<b>${itemName(k)}</b><small>${R.itemDesc(k, s.settings)}</small></button>`).join('')}</div>`;
+    <div class="decl-grid">${list.map((k) => { const bl = R.itemBlocked(s, app.me, k); return `<button class="decl-item ${bl ? 'blocked' : ''}" data-k="${k}" style="--ic:${R.ITEM_DEFS[k].color}" ${bl ? 'disabled' : ''}>${itemHTML(k)}<b>${itemName(k)}</b><small>${bl ? `${k === 'slash' ? 'HIGH&amp;LOW' : 'SLASH'} を使用したため使えません` : R.itemDesc(k, s.settings)}</small></button>`; }).join('')}</div>`;
   openModal({
     tag: 'decl' + pid, dismissable: false, cls: 'decl',
     title: `<span class="decl-title ${side}">ITEM <small>${side === 'attack' ? '攻撃アイテム' : '防御アイテム'}</small></span>`,
     body, buttons: [{ label: 'やめる', cls: 'ghost', onClick: cancelDeclare }],
   });
-  $$('.decl-item', body).forEach((b) => b.onclick = () => {
+  $$('.decl-item:not(.blocked)', body).forEach((b) => b.onclick = () => {
     sound.play('click');
     const k = b.dataset.k;
     closeModal(true);
@@ -1189,14 +1253,14 @@ function shuffleModal(p) {
     body.innerHTML = `<p>カードを2枚クリックすると入れ替わります。そのまま決定するとフェイント（番号は変わらない）。</p>${timerBarHTML(app.state.pending)}
       <div class="pick-row big">${arr.map((d, i) => `<button class="pick ${selIdx === i ? 'on' : ''}" data-i="${i}">${cardHTML(d)}</button>`).join('')}</div>
       <p class="sub">元の番号：${sec} → 新しい番号：<b>${arr.join('')}</b></p>
-      <button class="btn small ghost" id="sh-rand">ランダムに混ぜる</button>`;
+      ${app.state.settings.noRandom ? '' : '<button class="btn small ghost" id="sh-rand">ランダムに混ぜる</button>'}`;
     $$('.pick', body).forEach((b) => b.onclick = () => {
       const i = +b.dataset.i;
       if (selIdx == null) selIdx = i;
       else { [arr[selIdx], arr[i]] = [arr[i], arr[selIdx]]; selIdx = null; sound.play('draw'); }
       draw();
     });
-    $('#sh-rand', body).onclick = () => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } sound.play('shuffle'); draw(); };
+    if ($('#sh-rand', body)) $('#sh-rand', body).onclick = () => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } sound.play('shuffle'); draw(); };
   };
   draw();
   openModal({
@@ -1460,7 +1524,7 @@ async function animStart(e) {
     const fi = e.first === a ? 0 : 1;
     el.innerHTML = `<div class="order-box"><div class="order-title">先攻・後攻</div>
       <div class="order-cards">${[a, b].map((u, i) => `<div class="oc ${i === fi ? 'win' : ''}"><div class="oc-name">${esc(app.names[u])}</div><div class="oc-tag ${i === fi ? 'first' : 'second'}">${i === fi ? '先攻' : '後攻'}</div></div>`).join('')}</div>
-      <div class="order-note">ルール設定により決定</div></div>`;
+      <div class="order-note">${e.random ? 'ランダムで決定' : 'ルール設定により決定'}</div></div>`;
     await sleep(2600);
   } else {
   el.innerHTML = `<div class="order-box">
@@ -1469,7 +1533,7 @@ async function animStart(e) {
       <div class="oc"><div class="oc-name">${esc(app.names[a])}</div><div class="flip"><div class="f-back">${cardHTML(null)}</div><div class="f-front">${cardHTML(e.draws[a])}</div></div><div class="oc-tag"></div></div>
       <div class="oc"><div class="oc-name">${esc(app.names[b])}</div><div class="flip"><div class="f-back">${cardHTML(null)}</div><div class="f-front">${cardHTML(e.draws[b])}</div></div><div class="oc-tag"></div></div>
     </div>
-    <div class="order-note">小さい数字を引いた方が先攻</div></div>`;
+    <div class="order-note">小さい数字を${e.picked ? '選んだ' : '引いた'}方が先攻</div></div>`;
   await sleep(900);
   const flips = $$('.flip', el), tags = $$('.oc-tag', el);
   sound.play('draw'); flips[0].classList.add('on'); await sleep(450);
@@ -1482,6 +1546,7 @@ async function animStart(e) {
   await sleep(1500);
   }
   el.classList.add('out'); await sleep(300); el.remove();
+  await showEquippedItems(s, a, b);
   if (studio) { studio.setShot('seat', 1.6); studio.flash('#ffffff', 1.2); studio.pulse('#ffffff', 60); }
   // ゲームスタート表示と同時にゲームスタートBGM。流れ終わったらゲーム開始
   const bn = cutLayer('banner huge');
@@ -1491,6 +1556,27 @@ async function animStart(e) {
   await Promise.race([sound.jingle('bgm_start', s.settings.startMs), sleep(left + 400)]);
   bn.classList.add('out'); setTimeout(() => bn.remove(), 350);
   sound.bgm('bgm_game');
+}
+
+/** 試合開始前：両者の装備アイテムを大きく並べて見せる（約4秒） */
+async function showEquippedItems(s, a, b) {
+  const list = (u) => R.ITEM_ORDER.filter((k) => s.items && s.items[u] && s.items[u][k]);
+  if (!list(a).length && !list(b).length) return;
+  const el = cutLayer('equip');
+  const side = (u, cls) => {
+    const ks = list(u);
+    return `<div class="eq-side ${cls}"><div class="eq-name">${esc(app.names[u] || '')}</div>
+      <div class="eq-items">${ks.length ? ks.map((k, i) => `<div class="eq-item ${R.ITEM_DEFS[k].kind}" style="--ic:${R.ITEM_DEFS[k].color};--d:${0.25 + i * 0.12}s">${itemHTML(k)}<b>${itemName(k)}</b><small>${R.ITEM_DEFS[k].kind === 'attack' ? '攻撃' : '防御'}</small></div>`).join('') : '<div class="eq-none">アイテムなし</div>'}</div></div>`;
+  };
+  const lim = R.useLimit(s.settings);
+  const maxEq = Math.max(list(a).length, list(b).length);
+  el.innerHTML = `<div class="eq-box"><div class="eq-title">EQUIPPED ITEMS</div>
+    ${side(a, 'me')}<div class="eq-vs">VS</div>${side(b, 'opp')}
+    ${lim < maxEq ? `<div class="eq-note">使用できるのは ${lim} 個まで</div>` : ''}
+    ${s.settings.noHLSlash ? '<div class="eq-note">HIGH&amp;LOW と SLASH は同時使用禁止</div>' : ''}</div>`;
+  sound.play('ready');
+  await sleep(R.ITEMS_SHOW_MS - 400);
+  el.classList.add('out'); await sleep(350); el.remove();
 }
 
 /** コール直後（判定前）の表示。判定はあとで animCall が同じ要素を使って出す */
@@ -1643,7 +1729,7 @@ function showResult() {
     <div class="res-sub">${draw ? '引き分け' : esc(app.names[r.winner]) + ' の勝利' + reason}</div>
     <div class="res-nums">
       ${[app.view, app.opp].map((u) => `<div class="rn ${r.winner === u ? 'w' : ''}"><div class="rn-name">${esc(app.names[u])}</div>
-        <div class="rn-cards">${(s.final[u] || '?'.repeat(s.settings.digits)).split('').map((d) => cardHTML(d === '?' ? null : d)).join('')}</div>
+        <div class="rn-cards">${resultNumber(s, u).split('').map((d) => cardHTML(d === '?' ? null : d)).join('')}</div>
         <div class="rn-wins">${s.wins[u] || 0} WIN</div>${numberHistoryHTML(s, u)}</div>`).join('<div class="rn-vs">VS</div>')}
     </div>
     ${s.matchOver && s.settings.winsNeeded > 1 ? `<div class="res-match">MATCH WINNER：${esc(app.names[r.winner])}</div>` : ''}
@@ -1675,6 +1761,18 @@ function showResult() {
     }
   }
 }
+/** リザルトに出す番号：届いていなくても、自分（視点）の番号や当てられた番号で補う */
+function resultNumber(s, u) {
+  if (s.final[u]) return s.final[u];
+  if (u === app.view && app.player && app.player.secret) return app.player.secret;
+  const r = s.result || {};
+  if (r.reason === 'hit' && r.winner && r.winner !== u) {
+    const hit = s.log.filter((e) => e.type === 'call' && e.by === r.winner && e.eat === s.settings.digits).pop();
+    if (hit) return hit.num;
+  }
+  return '?'.repeat(s.settings.digits);
+}
+
 /** 防御アイテムで変わった設定ナンバーの履歴 */
 function numberHistoryHTML(s, uid) {
   const hist = s.finalHist && s.finalHist[uid];

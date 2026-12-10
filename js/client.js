@@ -68,6 +68,13 @@ export class Player {
 
   _tick() {
     const s = this.state;
+    // 先攻後攻カード：時間切れなら自動で決める（相手が放置していても3秒後に進める）
+    if (s && s.phase === 'order' && s.order && this.now() > s.order.until + (s.order.picks[this.uid] != null ? 3000 : 0)) {
+      this.store.update((cur) => R.actOrderTimeout(cur, this.now()));
+      return;
+    }
+    // 試合終了時、自分の番号の送信に失敗していたら送り直す
+    if (s && s.phase === 'gameover' && !s.final[this.uid] && this._finalAt && this.now() - this._finalAt > 3000) { this._finalSent = null; this._autoFinal(s); }
     if (!s || s.phase !== 'play') return;
     const now = this.now();
     // 宣言しっぱなしの放置を解除
@@ -124,6 +131,7 @@ export class Player {
     const sec = this.secret;
     if (!sec) return;
     this._finalSent = key;
+    this._finalAt = this.now();
     const cur = (s.secretVer && s.secretVer[this.uid]) || 0;
     const hist = [];
     for (let v = 0; v <= cur; v++) if (this.secrets[v] != null) hist.push(this.secrets[v]);
@@ -214,6 +222,11 @@ export class Player {
     return this.store.update((cur) => R.resolvePending(cur, this.uid, p.id, pos, this.now()));
   }
 
+  /** 先攻後攻カードを選ぶ */
+  async pickOrder(idx) {
+    return this.store.update((s) => R.actPickOrder(s, this.uid, idx, this.now()));
+  }
+
   async next() {
     return this.store.update((cur) => R.actNext(cur, this.uid, this.now()));
   }
@@ -240,7 +253,11 @@ export class Watcher {
     this._unsubSecret = null;
     this._unsub = store.subscribe((s) => {
       this.state = s ? R.norm(JSON.parse(JSON.stringify(s))) : null;
-      if (this.state && (!this.view || !this.state.seats.includes(this.view))) this._watch(this.pickView(this.state));
+      // 視点は状態（代表者が選んだ specView）に従う
+      if (this.state) {
+        const want = this.state.specView && this.state.seats.includes(this.state.specView) ? this.state.specView : this.state.seats[0];
+        if (want !== this.view) this._watch(want);
+      }
       if (this.onState) this.onState(this.state);
     });
   }
@@ -256,7 +273,11 @@ export class Watcher {
       });
     }
   }
-  /** 視点プレイヤーを切り替える */
+  /** 観戦者の代表として視点を選ぶ（準備中のみ有効） */
+  async chooseView(view) {
+    return this.store.update((cur) => R.actSpecView(cur, this.uid, view, this.now()));
+  }
+  /** 視点プレイヤーを切り替える（内部用） */
   setView(uid) {
     if (!this.state || !this.state.seats.includes(uid)) return;
     this._watch(uid);
